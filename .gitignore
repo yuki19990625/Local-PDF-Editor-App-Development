@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+*.local
+
+# Copied PDF.js assets (regenerated automatically by postinstall / npm run build)
+public/pdfjs/
+
+# Editor / OS files
+.DS_Store
+Thumbs.db
+*.tsbuildinfo
