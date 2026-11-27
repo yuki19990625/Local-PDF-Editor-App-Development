@@ -20,6 +20,7 @@ interface TextAnnotationItemProps {
   onStartEdit: () => void;
   onEndEdit: (finalText?: string) => void;
   onChangeText: (text: string) => void;
+  onToggleBackground: () => void;
   onCommitMove: (nx: number, ny: number) => void;
   onDelete: () => void;
 }
@@ -37,6 +38,7 @@ export function TextAnnotationItem({
   onStartEdit,
   onEndEdit,
   onChangeText,
+  onToggleBackground,
   onCommitMove,
   onDelete,
 }: TextAnnotationItemProps) {
@@ -189,6 +191,36 @@ export function TextAnnotationItem({
             <GripHorizontal className="h-4 w-4" />
           </button>
 
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onToggleBackground}
+            title={
+              annotation.backgroundColor && annotation.backgroundColor !== 'transparent'
+                ? '背景を透明に切り替え'
+                : '背景を白塗りに切り替え（元の文字を隠して上書き）'
+            }
+            aria-label="テキストの背景色を切り替え"
+            className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs font-semibold transition-colors ${
+              annotation.backgroundColor && annotation.backgroundColor !== 'transparent'
+                ? 'border-blue-300 bg-blue-50 text-blue-700'
+                : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <span
+              className={`h-3.5 w-3.5 rounded-xs border border-slate-400 ${
+                annotation.backgroundColor && annotation.backgroundColor !== 'transparent'
+                  ? 'bg-white'
+                  : 'bg-[linear-gradient(135deg,#fff_45%,#ef4444_45%,#ef4444_55%,#fff_55%)]'
+              }`}
+            />
+            <span>
+              {annotation.backgroundColor && annotation.backgroundColor !== 'transparent'
+                ? '白背景'
+                : '透明'}
+            </span>
+          </button>
+
           {isEditing ? (
             <button
               type="button"
@@ -227,8 +259,18 @@ export function TextAnnotationItem({
       {isEditing ? (
         /* Grid mirror-sizer keeps 0.00px geometry difference between editing and committed text */
         <div
-          style={{ maxWidth: `${maxBoxWidthPx}px` }}
-          className="inline-grid align-top rounded-[2px] bg-white/85 ring-2 ring-blue-500 ring-offset-2"
+          style={{
+            maxWidth: `${maxBoxWidthPx}px`,
+            backgroundColor:
+              annotation.backgroundColor && annotation.backgroundColor !== 'transparent'
+                ? annotation.backgroundColor
+                : 'rgba(255, 255, 255, 0.85)',
+            boxShadow:
+              annotation.backgroundColor && annotation.backgroundColor !== 'transparent'
+                ? `0 0 0 2px ${annotation.backgroundColor}`
+                : undefined,
+          }}
+          className="inline-grid align-top rounded-[2px] ring-2 ring-blue-500 ring-offset-2"
         >
           <span
             aria-hidden="true"
@@ -296,12 +338,20 @@ export function TextAnnotationItem({
           style={{
             ...sharedTypographyStyle,
             maxWidth: `${maxBoxWidthPx}px`,
+            backgroundColor:
+              annotation.backgroundColor && annotation.backgroundColor !== 'transparent'
+                ? annotation.backgroundColor
+                : undefined,
+            boxShadow:
+              annotation.backgroundColor && annotation.backgroundColor !== 'transparent'
+                ? `0 0 0 2px ${annotation.backgroundColor}`
+                : undefined,
           }}
           className={`block whitespace-pre-wrap break-words rounded-[2px] select-none touch-none ${
             interactive ? 'cursor-move' : ''
           } ${
             isSelected
-              ? 'ring-2 ring-blue-500 ring-offset-2 bg-blue-50/20'
+              ? 'ring-2 ring-blue-500 ring-offset-2'
               : interactive
                 ? 'hover:ring-1 hover:ring-blue-300 hover:ring-offset-1'
                 : ''

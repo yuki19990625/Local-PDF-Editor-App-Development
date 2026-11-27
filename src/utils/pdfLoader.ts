@@ -46,6 +46,7 @@ export async function loadPdfFromBytes(
       intrinsicRotation,
       baseWidth: viewport.width,
       baseHeight: viewport.height,
+      masks: [],
       strokes: [],
       texts: [],
       selectedForExtract: false,

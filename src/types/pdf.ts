@@ -2,7 +2,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 
 export type RotationDegrees = 0 | 90 | 180 | 270;
 
-export type ToolType = 'select' | 'pen' | 'highlighter' | 'eraser' | 'text';
+export type ToolType = 'select' | 'pen' | 'highlighter' | 'eraser' | 'mask' | 'text';
 
 export interface DrawingSettings {
   tool: ToolType;
@@ -10,7 +10,9 @@ export interface DrawingSettings {
   penWidth: number;
   highlighterColor: string;
   highlighterWidth: number;
+  maskColor: string;
   textColor: string;
+  textBackgroundColor: string;
   textSize: number;
   /** When true, drawing/erasing ignores pointerType === 'touch' (palm rejection) */
   penOnlyMode: boolean;
@@ -32,6 +34,20 @@ export interface Stroke {
   points: StrokePoint[];
 }
 
+export interface MaskAnnotation {
+  id: string;
+  /** Normalized top-left X in canonical (userRotation=0) coordinates [0..1] */
+  nx: number;
+  /** Normalized top-left Y in canonical (userRotation=0) coordinates [0..1] */
+  ny: number;
+  /** Normalized width in canonical coordinates [0..1] */
+  nw: number;
+  /** Normalized height in canonical coordinates [0..1] */
+  nh: number;
+  /** Fill color (e.g. '#ffffff') */
+  color: string;
+}
+
 export interface TextAnnotation {
   id: string;
   /** Normalized top-left X in canonical (userRotation=0) coordinates [0..1] */
@@ -42,6 +58,8 @@ export interface TextAnnotation {
   /** Font size in PDF points (at scale = 1) */
   fontSize: number;
   color: string;
+  /** Background color ('transparent' or hex color like '#ffffff') for overwriting original text */
+  backgroundColor?: string;
 }
 
 export interface SourcePdf {
@@ -65,6 +83,7 @@ export interface PageItem {
   baseWidth: number;
   /** Unrotated (userRotation=0) page height in PDF points */
   baseHeight: number;
+  masks: MaskAnnotation[];
   strokes: Stroke[];
   texts: TextAnnotation[];
   selectedForExtract: boolean;

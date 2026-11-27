@@ -5,9 +5,11 @@ import {
   MousePointer2,
   PenLine,
   Pencil,
+  RectangleHorizontal,
   Type,
 } from 'lucide-react';
 import type { DrawingSettings, ToolType } from '../types/pdf';
+import { MASK_COLORS } from './MaskAnnotationItem';
 
 const PEN_COLORS = [
   { label: '黒', value: '#111827' },
@@ -52,6 +54,12 @@ export function DrawingToolbar({ settings, onChange }: DrawingToolbarProps) {
     { id: 'pen', label: 'ペン', icon: <Pencil className="h-4 w-4" />, shortcut: 'P' },
     { id: 'highlighter', label: 'マーカー', icon: <Highlighter className="h-4 w-4" />, shortcut: 'H' },
     { id: 'eraser', label: '消しゴム', icon: <Eraser className="h-4 w-4" />, shortcut: 'E' },
+    {
+      id: 'mask',
+      label: '修正テープ',
+      icon: <RectangleHorizontal className="h-4 w-4" />,
+      shortcut: 'M',
+    },
     { id: 'text', label: 'テキスト', icon: <Type className="h-4 w-4" />, shortcut: 'T' },
   ];
 
@@ -129,6 +137,36 @@ export function DrawingToolbar({ settings, onChange }: DrawingToolbarProps) {
           </div>
         )}
 
+        {/* Whiteout Mask color presets */}
+        {settings.tool === 'mask' && (
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1">
+            <span className="px-1 text-xs font-medium text-slate-500">塗り色</span>
+            {MASK_COLORS.map((c) => {
+              const selected = settings.maskColor.toLowerCase() === c.value.toLowerCase();
+              return (
+                <button
+                  key={c.value}
+                  type="button"
+                  title={`修正テープの色: ${c.label}`}
+                  aria-label={`塗り色 ${c.label}`}
+                  onClick={() => onChange({ maskColor: c.value })}
+                  className={`inline-flex h-10 items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors ${
+                    selected
+                      ? 'bg-blue-50 text-blue-700 ring-2 ring-blue-500'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <span
+                    className="h-5 w-5 rounded-sm border border-slate-400/80 shadow-2xs"
+                    style={{ backgroundColor: c.value }}
+                  />
+                  <span className="hidden md:inline">{c.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Stroke Width selector */}
         {isPenOrHighlighter && (
           <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-1">
@@ -168,28 +206,62 @@ export function DrawingToolbar({ settings, onChange }: DrawingToolbarProps) {
           </div>
         )}
 
-        {/* Text font size selector */}
+        {/* Text font size & background (Transparent / White overwrite) selector */}
         {settings.tool === 'text' && (
-          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-1">
-            <span className="px-1 text-xs font-medium text-slate-500">サイズ</span>
-            {TEXT_SIZES.map((sz) => {
-              const selected = settings.textSize === sz;
-              return (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() => onChange({ textSize: sz })}
-                  className={`inline-flex min-h-[40px] min-w-[38px] items-center justify-center rounded-lg px-1.5 text-xs font-semibold tabular-nums transition-colors ${
-                    selected
-                      ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-400'
-                      : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  {sz}
-                </button>
-              );
-            })}
-          </div>
+          <>
+            <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-1">
+              <span className="px-1 text-xs font-medium text-slate-500">サイズ</span>
+              {TEXT_SIZES.map((sz) => {
+                const selected = settings.textSize === sz;
+                return (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => onChange({ textSize: sz })}
+                    className={`inline-flex min-h-[40px] min-w-[38px] items-center justify-center rounded-lg px-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                      selected
+                        ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-400'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {sz}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-1">
+              <span className="px-1 text-xs font-medium text-slate-500">背景</span>
+              <button
+                type="button"
+                aria-pressed={settings.textBackgroundColor === 'transparent'}
+                onClick={() => onChange({ textBackgroundColor: 'transparent' })}
+                title="背景を透明にする"
+                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                  settings.textBackgroundColor === 'transparent'
+                    ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-400'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <span className="h-4 w-4 rounded-xs border border-slate-400 bg-[linear-gradient(135deg,#fff_45%,#ef4444_45%,#ef4444_55%,#fff_55%)]" />
+                <span>透明</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={settings.textBackgroundColor === '#ffffff'}
+                onClick={() => onChange({ textBackgroundColor: '#ffffff' })}
+                title="背景を白塗りにして元の文字を上書きする"
+                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                  settings.textBackgroundColor === '#ffffff'
+                    ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-400'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <span className="h-4 w-4 rounded-xs border border-slate-400 bg-white" />
+                <span>白塗り</span>
+              </button>
+            </div>
+          </>
         )}
 
         {settings.tool === 'eraser' && (

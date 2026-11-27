@@ -1,5 +1,11 @@
 import { useCallback, useRef, useState } from 'react';
-import type { PageItem, SourcePdf, Stroke, TextAnnotation } from '../types/pdf';
+import type {
+  MaskAnnotation,
+  PageItem,
+  SourcePdf,
+  Stroke,
+  TextAnnotation,
+} from '../types/pdf';
 import { addRotation } from '../utils/coordinates';
 import { loadPdfFile } from '../utils/pdfLoader';
 
@@ -14,6 +20,7 @@ interface HistoryState {
 function clonePages(pages: PageItem[]): PageItem[] {
   return pages.map((p) => ({
     ...p,
+    masks: p.masks.map((m) => ({ ...m })),
     strokes: p.strokes.map((s) => ({
       ...s,
       points: s.points.map((pt) => ({ ...pt })),
@@ -248,7 +255,54 @@ export function usePdfDocument() {
     });
   }, []);
 
-  // --- Phase 2: Strokes & Text Annotations ---
+  // --- Phase 2+: Masks, Strokes & Text Annotations ---
+  const addMaskAnnotation = useCallback(
+    (pageId: string, mask: MaskAnnotation) => {
+      commitPages((prev) =>
+        prev.map((p) =>
+          p.id === pageId ? { ...p, masks: [...p.masks, mask] } : p,
+        ),
+      );
+    },
+    [commitPages],
+  );
+
+  const updateMaskAnnotation = useCallback(
+    (
+      pageId: string,
+      maskId: string,
+      patch: Partial<Omit<MaskAnnotation, 'id'>>,
+      recordHistory = true,
+    ) => {
+      const apply = recordHistory ? commitPages : updatePagesSilent;
+      apply((prev) =>
+        prev.map((p) =>
+          p.id === pageId
+            ? {
+                ...p,
+                masks: p.masks.map((m) => (m.id === maskId ? { ...m, ...patch } : m)),
+              }
+            : p,
+        ),
+      );
+    },
+    [commitPages, updatePagesSilent],
+  );
+
+  const deleteMaskAnnotation = useCallback(
+    (pageId: string, maskId: string, recordHistory = true) => {
+      const apply = recordHistory ? commitPages : updatePagesSilent;
+      apply((prev) =>
+        prev.map((p) =>
+          p.id === pageId
+            ? { ...p, masks: p.masks.filter((m) => m.id !== maskId) }
+            : p,
+        ),
+      );
+    },
+    [commitPages, updatePagesSilent],
+  );
+
   const addStroke = useCallback(
     (pageId: string, stroke: Stroke) => {
       commitPages((prev) =>
@@ -399,6 +453,9 @@ export function usePdfDocument() {
     movePage,
     rotatePage,
     deletePage,
+    addMaskAnnotation,
+    updateMaskAnnotation,
+    deleteMaskAnnotation,
     addStroke,
     eraseStrokes,
     addTextAnnotation,

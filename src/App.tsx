@@ -25,7 +25,9 @@ const DEFAULT_DRAWING_SETTINGS: DrawingSettings = {
   penWidth: 3.2,
   highlighterColor: '#fde047',
   highlighterWidth: 18,
+  maskColor: '#ffffff',
   textColor: '#111827',
+  textBackgroundColor: 'transparent',
   textSize: 16,
   penOnlyMode: true,
 };
@@ -49,6 +51,9 @@ export default function App() {
     movePage,
     rotatePage,
     deletePage,
+    addMaskAnnotation,
+    updateMaskAnnotation,
+    deleteMaskAnnotation,
     addStroke,
     eraseStrokes,
     addTextAnnotation,
@@ -75,6 +80,7 @@ export default function App() {
   const [drawingSettings, setDrawingSettings] = useState<DrawingSettings>(DEFAULT_DRAWING_SETTINGS);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [selectedMaskId, setSelectedMaskId] = useState<string | null>(null);
   const [splitModalOpen, setSplitModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [insertModalOpen, setInsertModalOpen] = useState(false);
@@ -344,7 +350,7 @@ export default function App() {
   );
 
   const hasAnyAnnotations = pages.some(
-    (p) => p.strokes.length > 0 || p.texts.length > 0,
+    (p) => p.masks.length > 0 || p.strokes.length > 0 || p.texts.length > 0,
   );
 
   const handleRequestCloseDocument = useCallback(() => {
@@ -371,12 +377,19 @@ export default function App() {
     ? pages.find((p) => p.texts.some((t) => t.id === selectedTextId)) ?? null
     : null;
 
+  const selectedMaskOwnerPage = selectedMaskId
+    ? pages.find((p) => p.masks.some((m) => m.id === selectedMaskId)) ?? null
+    : null;
+
   const handleDrawingSettingsChange = useCallback(
     (patch: Partial<DrawingSettings>) => {
       setDrawingSettings((prev) => ({ ...prev, ...patch }));
       if (patch.tool && patch.tool !== 'select' && patch.tool !== 'text') {
         setSelectedTextId(null);
         setEditingTextId(null);
+      }
+      if (patch.tool && patch.tool !== 'select' && patch.tool !== 'mask') {
+        setSelectedMaskId(null);
       }
       if (selectedTextOwnerPage && selectedTextId) {
         if (patch.textColor !== undefined) {
@@ -395,9 +408,32 @@ export default function App() {
             true,
           );
         }
+        if (patch.textBackgroundColor !== undefined) {
+          updateTextAnnotation(
+            selectedTextOwnerPage.id,
+            selectedTextId,
+            { backgroundColor: patch.textBackgroundColor },
+            true,
+          );
+        }
+      }
+      if (selectedMaskOwnerPage && selectedMaskId && patch.maskColor !== undefined) {
+        updateMaskAnnotation(
+          selectedMaskOwnerPage.id,
+          selectedMaskId,
+          { color: patch.maskColor },
+          true,
+        );
       }
     },
-    [selectedTextOwnerPage, selectedTextId, updateTextAnnotation],
+    [
+      selectedTextOwnerPage,
+      selectedTextId,
+      updateTextAnnotation,
+      selectedMaskOwnerPage,
+      selectedMaskId,
+      updateMaskAnnotation,
+    ],
   );
 
   const handleEndEditText = useCallback(
@@ -537,6 +573,16 @@ export default function App() {
         setEditingTextId(null);
         return;
       }
+      if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        selectedMaskOwnerPage &&
+        selectedMaskId
+      ) {
+        e.preventDefault();
+        deleteMaskAnnotation(selectedMaskOwnerPage.id, selectedMaskId);
+        setSelectedMaskId(null);
+        return;
+      }
       if (!mod && !e.altKey) {
         const currentPages = pagesRef.current;
         if (currentPages.length > 1) {
@@ -579,6 +625,7 @@ export default function App() {
         else if (key === 'p') handleDrawingSettingsChange({ tool: 'pen' });
         else if (key === 'h') handleDrawingSettingsChange({ tool: 'highlighter' });
         else if (key === 'e') handleDrawingSettingsChange({ tool: 'eraser' });
+        else if (key === 'm') handleDrawingSettingsChange({ tool: 'mask' });
         else if (key === 't') handleDrawingSettingsChange({ tool: 'text' });
       }
     };
@@ -591,6 +638,9 @@ export default function App() {
     selectedTextOwnerPage,
     selectedTextId,
     deleteTextAnnotation,
+    selectedMaskOwnerPage,
+    selectedMaskId,
+    deleteMaskAnnotation,
     handleDrawingSettingsChange,
   ]);
 
@@ -816,6 +866,7 @@ export default function App() {
             drawingSettings={drawingSettings}
             selectedTextId={selectedTextId}
             editingTextId={editingTextId}
+            selectedMaskId={selectedMaskId}
             onActivePageChange={handleViewportActivePageChange}
             onSelectText={(id) => {
               setSelectedTextId(id);
@@ -828,6 +879,13 @@ export default function App() {
               setEditingTextId(id);
             }}
             onEndEditText={handleEndEditText}
+            onSelectMask={setSelectedMaskId}
+            onAddMask={addMaskAnnotation}
+            onUpdateMask={updateMaskAnnotation}
+            onDeleteMask={(pageId, maskId) => {
+              deleteMaskAnnotation(pageId, maskId);
+              setSelectedMaskId(null);
+            }}
             onAddStroke={addStroke}
             onEraseStrokes={eraseStrokes}
             onAddText={addTextAnnotation}

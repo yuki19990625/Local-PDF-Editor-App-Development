@@ -14,7 +14,11 @@ import {
 } from 'lucide-react';
 import type { PageItem, SourcePdf } from '../types/pdf';
 import { normalizeRotation } from '../utils/coordinates';
-import { drawStrokeOnCanvas, drawTextAnnotationOnCanvas } from '../utils/strokeRender';
+import {
+  drawMaskAnnotationOnCanvas,
+  drawStrokeOnCanvas,
+  drawTextAnnotationOnCanvas,
+} from '../utils/strokeRender';
 
 interface ThumbnailCardProps {
   page: PageItem;
@@ -92,6 +96,9 @@ function ThumbnailCard({
         if (cancelled) return;
 
         // Draw miniature annotation previews on thumbnail
+        for (const m of page.masks) {
+          drawMaskAnnotationOnCanvas(ctx, m, canvas.width, canvas.height, page.rotation);
+        }
         const highlighters = page.strokes.filter((s) => s.tool === 'highlighter');
         if (highlighters.length > 0) {
           ctx.save();
@@ -124,11 +131,12 @@ function ThumbnailCard({
     page.sourcePageIndex,
     page.intrinsicRotation,
     page.rotation,
+    page.masks,
     page.strokes,
     page.texts,
   ]);
 
-  const annotationCount = page.strokes.length + page.texts.length;
+  const annotationCount = page.masks.length + page.strokes.length + page.texts.length;
 
   return (
     <div

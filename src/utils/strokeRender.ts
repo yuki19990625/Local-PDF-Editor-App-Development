@@ -1,5 +1,30 @@
-import type { RotationDegrees, Stroke, TextAnnotation } from '../types/pdf';
+import type {
+  MaskAnnotation,
+  RotationDegrees,
+  Stroke,
+  TextAnnotation,
+} from '../types/pdf';
 import { canonicalToDisplay } from './coordinates';
+
+export function drawMaskAnnotationOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  mask: MaskAnnotation,
+  canvasWidth: number,
+  canvasHeight: number,
+  userRotation: RotationDegrees,
+): void {
+  const p1 = canonicalToDisplay(mask.nx, mask.ny, userRotation);
+  const p2 = canonicalToDisplay(mask.nx + mask.nw, mask.ny + mask.nh, userRotation);
+  const x = Math.min(p1.dx, p2.dx) * canvasWidth;
+  const y = Math.min(p1.dy, p2.dy) * canvasHeight;
+  const w = Math.abs(p2.dx - p1.dx) * canvasWidth;
+  const h = Math.abs(p2.dy - p1.dy) * canvasHeight;
+
+  ctx.save();
+  ctx.fillStyle = mask.color || '#ffffff';
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
+}
 
 export function drawStrokeOnCanvas(
   ctx: CanvasRenderingContext2D,
@@ -74,12 +99,29 @@ export function drawTextAnnotationOnCanvas(
     ctx.rotate((userRotation * Math.PI) / 180);
   }
   ctx.font = `400 ${fontSizePx}px "LocalJapaneseFont", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", sans-serif`;
-  ctx.fillStyle = ann.color;
   ctx.textBaseline = 'alphabetic';
+
+  const lines = ann.text.split('\n');
+  if (ann.backgroundColor && ann.backgroundColor !== 'transparent') {
+    const maxLineW = lines.reduce(
+      (max, line) => Math.max(max, ctx.measureText(line).width),
+      fontSizePx * 0.5,
+    );
+    const padX = Math.max(2, fontSizePx * 0.12);
+    const padY = Math.max(1, fontSizePx * 0.08);
+    ctx.fillStyle = ann.backgroundColor;
+    ctx.fillRect(
+      -padX,
+      -padY,
+      maxLineW + padX * 2,
+      lines.length * lineHeightPx + padY * 2,
+    );
+  }
+
+  ctx.fillStyle = ann.color;
 
   // Match CSS line-height: 1.35 half-leading (0.175em) + JPFont ascent ratio (0.88em)
   const baselineOffsetPx = fontSizePx * 1.055;
-  const lines = ann.text.split('\n');
   lines.forEach((line, idx) => {
     ctx.fillText(line, 0, baselineOffsetPx + idx * lineHeightPx);
   });

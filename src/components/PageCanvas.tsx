@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { FitMode } from './TopToolbar';
 import type {
   DrawingSettings,
+  MaskAnnotation,
   PageItem,
   SourcePdf,
   Stroke,
@@ -16,6 +17,7 @@ import {
   normalizeRotation,
 } from '../utils/coordinates';
 import { drawStrokeOnCanvas, hitTestStroke } from '../utils/strokeRender';
+import { MaskAnnotationItem } from './MaskAnnotationItem';
 import { TextAnnotationItem } from './TextAnnotationItem';
 
 interface SinglePageStageProps {
@@ -27,10 +29,20 @@ interface SinglePageStageProps {
   drawingSettings: DrawingSettings;
   selectedTextId: string | null;
   editingTextId: string | null;
+  selectedMaskId: string | null;
   onActivatePage: (pageId: string) => void;
   onSelectText: (id: string | null) => void;
   onStartEditText: (id: string) => void;
   onEndEditText: (pageId: string, id: string, finalText?: string) => void;
+  onSelectMask: (id: string | null) => void;
+  onAddMask: (pageId: string, mask: MaskAnnotation) => void;
+  onUpdateMask: (
+    pageId: string,
+    maskId: string,
+    patch: Partial<Omit<MaskAnnotation, 'id'>>,
+    recordHistory?: boolean,
+  ) => void;
+  onDeleteMask: (pageId: string, maskId: string) => void;
   onAddStroke: (pageId: string, stroke: Stroke) => void;
   onEraseStrokes: (pageId: string, strokeIds: string[]) => void;
   onAddText: (pageId: string, annotation: TextAnnotation) => void;
@@ -53,10 +65,15 @@ const SinglePageStage = memo(function SinglePageStage({
   drawingSettings,
   selectedTextId,
   editingTextId,
+  selectedMaskId,
   onActivatePage,
   onSelectText,
   onStartEditText,
   onEndEditText,
+  onSelectMask,
+  onAddMask,
+  onUpdateMask,
+  onDeleteMask,
   onAddStroke,
   onEraseStrokes,
   onAddText,
@@ -67,10 +84,23 @@ const SinglePageStage = memo(function SinglePageStage({
   const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
   const highlighterCanvasRef = useRef<HTMLCanvasElement>(null);
   const penCanvasRef = useRef<HTMLCanvasElement>(null);
+  const stageElRef = useRef<HTMLDivElement | null>(null);
 
   const activeStrokeRef = useRef<Stroke | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
   const pendingEraseIdsRef = useRef<Set<string>>(new Set());
+
+  const maskDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
+  const [maskDraft, setMaskDraft] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
 
   const { width: baseDisplayW, height: baseDisplayH } = getDisplayDimensions(
     page.baseWidth,
@@ -230,6 +260,36 @@ const SinglePageStage = memo(function SinglePageStage({
     };
   }, [shouldRender, isDrawingTool, drawingSettings.penOnlyMode]);
 
+  // iPadOS Safari Palm Rejection for the whiteout mask drag tool on stageElRef
+  useEffect(() => {
+    if (!shouldRender || drawingSettings.tool !== 'mask') return;
+    const stage = stageElRef.current;
+    if (!stage) return;
+
+    const handleStageTouch = (e: TouchEvent) => {
+      if (!drawingSettings.penOnlyMode) {
+        if (e.touches.length === 1) {
+          e.preventDefault();
+        }
+        return;
+      }
+      for (let i = 0; i < e.touches.length; i++) {
+        const t = e.touches[i] as Touch & { touchType?: string };
+        if (t.touchType === 'stylus') {
+          e.preventDefault();
+          return;
+        }
+      }
+    };
+
+    stage.addEventListener('touchstart', handleStageTouch, { passive: false });
+    stage.addEventListener('touchmove', handleStageTouch, { passive: false });
+    return () => {
+      stage.removeEventListener('touchstart', handleStageTouch);
+      stage.removeEventListener('touchmove', handleStageTouch);
+    };
+  }, [shouldRender, drawingSettings.tool, drawingSettings.penOnlyMode]);
+
   const getCanonicalPoint = (
     clientX: number,
     clientY: number,
@@ -245,7 +305,7 @@ const SinglePageStage = memo(function SinglePageStage({
     return { nx, ny, pressure };
   };
 
-  const shouldAcceptDrawingPointer = (e: React.PointerEvent<HTMLCanvasElement>): boolean => {
+  const shouldAcceptDrawingPointer = (e: React.PointerEvent<HTMLElement>): boolean => {
     if (e.pointerType === 'mouse' && e.button !== 0 && e.buttons !== 1) return false;
     if (drawingSettings.penOnlyMode && e.pointerType === 'touch') {
       return false;
@@ -253,11 +313,92 @@ const SinglePageStage = memo(function SinglePageStage({
     return e.pointerType === 'pen' || e.pointerType === 'mouse' || e.pointerType === 'touch';
   };
 
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (drawingSettings.tool === 'select') {
+      onActivatePage(page.id);
+      onSelectText(null);
+      onSelectMask(null);
+      return;
+    }
+
+    if (drawingSettings.tool !== 'mask') return;
+    if (!shouldAcceptDrawingPointer(e)) return;
+
+    const stage = stageElRef.current;
+    if (!stage) return;
+    e.preventDefault();
+    onActivatePage(page.id);
+    onSelectText(null);
+    onSelectMask(null);
+
+    const rect = stage.getBoundingClientRect();
+    const startX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const startY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+    maskDragRef.current = { pointerId: e.pointerId, startX, startY };
+    setMaskDraft({ left: startX, top: startY, width: 0, height: 0 });
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = maskDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const stage = stageElRef.current;
+    if (!stage) return;
+    e.preventDefault();
+    const rect = stage.getBoundingClientRect();
+    const curX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const curY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+    setMaskDraft({
+      left: Math.min(drag.startX, curX),
+      top: Math.min(drag.startY, curY),
+      width: Math.abs(curX - drag.startX),
+      height: Math.abs(curY - drag.startY),
+    });
+  };
+
+  const finishMaskDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = maskDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    maskDragRef.current = null;
+
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
+    }
+
+    const draft = maskDraft;
+    setMaskDraft(null);
+    if (!draft || draft.width < 6 || draft.height < 6) return;
+
+    const dx1 = Math.max(0, Math.min(1, draft.left / cssWidth));
+    const dy1 = Math.max(0, Math.min(1, draft.top / cssHeight));
+    const dx2 = Math.max(0, Math.min(1, (draft.left + draft.width) / cssWidth));
+    const dy2 = Math.max(0, Math.min(1, (draft.top + draft.height) / cssHeight));
+
+    const c1 = displayToCanonical(dx1, dy1, page.rotation);
+    const c2 = displayToCanonical(dx2, dy2, page.rotation);
+
+    const newMask: MaskAnnotation = {
+      id: createId(),
+      nx: Math.min(c1.nx, c2.nx),
+      ny: Math.min(c1.ny, c2.ny),
+      nw: Math.max(0.01, Math.abs(c2.nx - c1.nx)),
+      nh: Math.max(0.01, Math.abs(c2.ny - c1.ny)),
+      color: drawingSettings.maskColor,
+    };
+    onAddMask(page.id, newMask);
+    onSelectMask(newMask.id);
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     onActivatePage(page.id);
 
     if (drawingSettings.tool === 'select') {
       onSelectText(null);
+      onSelectMask(null);
       return;
     }
 
@@ -265,6 +406,7 @@ const SinglePageStage = memo(function SinglePageStage({
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
+      onSelectMask(null);
 
       if (editingTextId !== null) {
         const editingAnn = page.texts.find((t) => t.id === editingTextId);
@@ -285,6 +427,7 @@ const SinglePageStage = memo(function SinglePageStage({
         text: '',
         fontSize: drawingSettings.textSize,
         color: drawingSettings.textColor,
+        backgroundColor: drawingSettings.textBackgroundColor,
       };
       onAddText(page.id, newAnn);
       onSelectText(newAnn.id);
@@ -296,6 +439,7 @@ const SinglePageStage = memo(function SinglePageStage({
 
     e.preventDefault();
     onSelectText(null);
+    onSelectMask(null);
     activePointerIdRef.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
 
@@ -417,9 +561,12 @@ const SinglePageStage = memo(function SinglePageStage({
     : 'pan-x pan-y pinch-zoom';
 
   const textInteractive = drawingSettings.tool === 'select' || drawingSettings.tool === 'text';
+  const maskInteractive = drawingSettings.tool === 'select' || drawingSettings.tool === 'mask';
+  const penCanvasInteractive = isDrawingTool || drawingSettings.tool === 'text';
 
   const setStageRef = useCallback(
     (el: HTMLDivElement | null) => {
+      stageElRef.current = el;
       registerPageElement(page.id, el);
     },
     [page.id, registerPageElement],
@@ -431,22 +578,72 @@ const SinglePageStage = memo(function SinglePageStage({
       data-page-id={page.id}
       data-page-number={pageNumber}
       data-testid="pdf-page-stage"
-      className="relative shrink-0 bg-white shadow-xl ring-1 ring-slate-900/10"
-      style={{ width: `${cssWidth}px`, height: `${cssHeight}px` }}
+      onPointerDown={handleStagePointerDown}
+      onPointerMove={handleStagePointerMove}
+      onPointerUp={finishMaskDrag}
+      onPointerCancel={finishMaskDrag}
+      className={`relative shrink-0 bg-white shadow-xl ring-1 ring-slate-900/10 ${
+        drawingSettings.tool === 'mask' ? 'cursor-crosshair' : ''
+      }`}
+      style={{
+        width: `${cssWidth}px`,
+        height: `${cssHeight}px`,
+        touchAction:
+          drawingSettings.tool === 'mask' && !drawingSettings.penOnlyMode
+            ? 'none'
+            : 'pan-x pan-y pinch-zoom',
+      }}
     >
       {shouldRender ? (
         <>
           {/* Layer 1: Underlying PDF rendered by PDF.js */}
           <canvas
             ref={pdfCanvasRef}
-            className="block h-full w-full"
+            className="pointer-events-none block h-full w-full"
             style={{ width: `${cssWidth}px`, height: `${cssHeight}px` }}
           />
 
-          {/* Layer 2: Highlighter strokes with Multiply blend */}
+          {/* Layer 2: Whiteout Masks (above original PDF text, visually below ink & inserted text) */}
+          <div className="pointer-events-none absolute inset-0 z-[1] overflow-visible">
+            {page.masks.map((mask) => (
+              <MaskAnnotationItem
+                key={mask.id}
+                mask={mask}
+                canvasWidth={cssWidth}
+                canvasHeight={cssHeight}
+                userRotation={page.rotation}
+                isSelected={selectedMaskId === mask.id}
+                interactive={maskInteractive}
+                onSelect={() => {
+                  onActivatePage(page.id);
+                  onSelectText(null);
+                  onSelectMask(mask.id);
+                }}
+                onCommitRect={(rect) => onUpdateMask(page.id, mask.id, rect, true)}
+                onChangeColor={(color) => onUpdateMask(page.id, mask.id, { color }, true)}
+                onDelete={() => onDeleteMask(page.id, mask.id)}
+              />
+            ))}
+
+            {maskDraft && (
+              <div
+                data-testid="mask-draft-preview"
+                style={{
+                  left: `${maskDraft.left}px`,
+                  top: `${maskDraft.top}px`,
+                  width: `${maskDraft.width}px`,
+                  height: `${maskDraft.height}px`,
+                  backgroundColor: drawingSettings.maskColor,
+                }}
+                className="pointer-events-none absolute z-20 border-2 border-dashed border-blue-500/90 opacity-90"
+              />
+            )}
+          </div>
+
+          {/* Layer 3: Highlighter strokes with Multiply blend */}
           <canvas
             ref={highlighterCanvasRef}
-            className="pointer-events-none absolute inset-0 block h-full w-full"
+            className="pointer-events-none absolute inset-0 z-[2] block h-full w-full"
             style={{
               width: `${cssWidth}px`,
               height: `${cssHeight}px`,
@@ -454,7 +651,7 @@ const SinglePageStage = memo(function SinglePageStage({
             }}
           />
 
-          {/* Layer 3: Opaque Pen strokes & Pointer Events interaction layer */}
+          {/* Layer 4: Opaque Pen strokes & Pointer Events interaction layer */}
           <canvas
             ref={penCanvasRef}
             data-testid="annotation-canvas"
@@ -462,16 +659,17 @@ const SinglePageStage = memo(function SinglePageStage({
             onPointerMove={handlePointerMove}
             onPointerUp={finishPointerGesture}
             onPointerCancel={finishPointerGesture}
-            className={`pdf-drawing-surface absolute inset-0 block h-full w-full ${canvasCursorClass}`}
+            className={`pdf-drawing-surface absolute inset-0 z-[3] block h-full w-full ${canvasCursorClass}`}
             style={{
               width: `${cssWidth}px`,
               height: `${cssHeight}px`,
               touchAction: overlayTouchAction,
+              pointerEvents: penCanvasInteractive ? 'auto' : 'none',
             }}
           />
 
-          {/* Layer 4: Japanese Text Annotations */}
-          <div className="pointer-events-none absolute inset-0 overflow-visible">
+          {/* Layer 5: Japanese Text Annotations */}
+          <div className="pointer-events-none absolute inset-0 z-[4] overflow-visible">
             {page.texts.map((ann) => (
               <TextAnnotationItem
                 key={ann.id}
@@ -485,14 +683,29 @@ const SinglePageStage = memo(function SinglePageStage({
                 interactive={textInteractive}
                 onSelect={() => {
                   onActivatePage(page.id);
+                  onSelectMask(null);
                   onSelectText(ann.id);
                 }}
                 onStartEdit={() => {
                   onActivatePage(page.id);
+                  onSelectMask(null);
                   onStartEditText(ann.id);
                 }}
                 onEndEdit={(finalText) => onEndEditText(page.id, ann.id, finalText)}
                 onChangeText={(text) => onUpdateText(page.id, ann.id, { text }, false)}
+                onToggleBackground={() =>
+                  onUpdateText(
+                    page.id,
+                    ann.id,
+                    {
+                      backgroundColor:
+                        ann.backgroundColor && ann.backgroundColor !== 'transparent'
+                          ? 'transparent'
+                          : '#ffffff',
+                    },
+                    true,
+                  )
+                }
                 onCommitMove={(nx, ny) => onUpdateText(page.id, ann.id, { nx, ny }, true)}
                 onDelete={() => onDeleteText(page.id, ann.id)}
               />
@@ -527,10 +740,20 @@ interface PageCanvasProps {
   drawingSettings: DrawingSettings;
   selectedTextId: string | null;
   editingTextId: string | null;
+  selectedMaskId: string | null;
   onActivePageChange: (pageId: string) => void;
   onSelectText: (id: string | null) => void;
   onStartEditText: (id: string) => void;
   onEndEditText: (pageId: string, id: string, finalText?: string) => void;
+  onSelectMask: (id: string | null) => void;
+  onAddMask: (pageId: string, mask: MaskAnnotation) => void;
+  onUpdateMask: (
+    pageId: string,
+    maskId: string,
+    patch: Partial<Omit<MaskAnnotation, 'id'>>,
+    recordHistory?: boolean,
+  ) => void;
+  onDeleteMask: (pageId: string, maskId: string) => void;
   onAddStroke: (pageId: string, stroke: Stroke) => void;
   onEraseStrokes: (pageId: string, strokeIds: string[]) => void;
   onAddText: (pageId: string, annotation: TextAnnotation) => void;
@@ -566,10 +789,15 @@ export function PageCanvas({
   drawingSettings,
   selectedTextId,
   editingTextId,
+  selectedMaskId,
   onActivePageChange,
   onSelectText,
   onStartEditText,
   onEndEditText,
+  onSelectMask,
+  onAddMask,
+  onUpdateMask,
+  onDeleteMask,
   onAddStroke,
   onEraseStrokes,
   onAddText,
@@ -949,10 +1177,15 @@ export function PageCanvas({
                 drawingSettings={drawingSettings}
                 selectedTextId={selectedTextId}
                 editingTextId={editingTextId}
+                selectedMaskId={selectedMaskId}
                 onActivatePage={onActivePageChange}
                 onSelectText={onSelectText}
                 onStartEditText={onStartEditText}
                 onEndEditText={onEndEditText}
+                onSelectMask={onSelectMask}
+                onAddMask={onAddMask}
+                onUpdateMask={onUpdateMask}
+                onDeleteMask={onDeleteMask}
                 onAddStroke={onAddStroke}
                 onEraseStrokes={onEraseStrokes}
                 onAddText={onAddText}

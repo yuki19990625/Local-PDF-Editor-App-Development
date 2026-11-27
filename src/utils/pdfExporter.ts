@@ -18,14 +18,24 @@ import {
   stroke as strokeOp,
 } from 'pdf-lib';
 import type { PDFFont, PDFPage } from 'pdf-lib';
-import type { PageItem, SourcePdf, Stroke, TextAnnotation } from '../types/pdf';
+import type {
+  MaskAnnotation,
+  PageItem,
+  SourcePdf,
+  Stroke,
+  TextAnnotation,
+} from '../types/pdf';
 import {
   canonicalToPdfRaw,
   getDisplayDimensions,
   normalizeRotation,
 } from './coordinates';
 import { safeFontkit } from './safeFontkit';
-import { drawStrokeOnCanvas, drawTextAnnotationOnCanvas } from './strokeRender';
+import {
+  drawMaskAnnotationOnCanvas,
+  drawStrokeOnCanvas,
+  drawTextAnnotationOnCanvas,
+} from './strokeRender';
 
 const baseUrl = import.meta.env.BASE_URL || '/';
 
@@ -54,6 +64,35 @@ function hexToRgb(hex: string) {
   const num = parseInt(full, 16);
   if (Number.isNaN(num)) return rgb(0, 0, 0);
   return rgb(((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255);
+}
+
+function drawMasksOnPdfPage(
+  pdfPage: PDFPage,
+  pageItem: PageItem,
+  masks: MaskAnnotation[],
+): void {
+  if (masks.length === 0) return;
+
+  const box = pdfPage.getCropBox() ?? pdfPage.getMediaBox();
+  const intrinsicRot = normalizeRotation(pageItem.intrinsicRotation);
+
+  for (const mask of masks) {
+    const p1 = canonicalToPdfRaw(mask.nx, mask.ny, intrinsicRot, box);
+    const p2 = canonicalToPdfRaw(mask.nx + mask.nw, mask.ny + mask.nh, intrinsicRot, box);
+    const x = Math.min(p1.x, p2.x);
+    const y = Math.min(p1.y, p2.y);
+    const width = Math.abs(p2.x - p1.x);
+    const height = Math.abs(p2.y - p1.y);
+    if (width <= 0 || height <= 0) continue;
+
+    pdfPage.drawRectangle({
+      x,
+      y,
+      width,
+      height,
+      color: hexToRgb(mask.color || '#ffffff'),
+    });
+  }
 }
 
 function drawVectorStrokesOnPdfPage(
@@ -144,6 +183,33 @@ function drawTextAnnotationsOnPdfPage(
     const ascentOffset = ann.fontSize * 1.055;
     const color = hexToRgb(ann.color);
 
+    // Draw opaque background box behind text when overwriting original PDF text
+    if (ann.backgroundColor && ann.backgroundColor !== 'transparent') {
+      const maxLineWidthPt = lines.reduce(
+        (max, line) => Math.max(max, line ? jpFont.widthOfTextAtSize(line, ann.fontSize) : 0),
+        ann.fontSize * 0.5,
+      );
+      const padXPt = Math.max(1.5, ann.fontSize * 0.12);
+      const padYPt = Math.max(1, ann.fontSize * 0.08);
+      const leftNx = (ann.nx * pageItem.baseWidth - padXPt) / pageItem.baseWidth;
+      const topNy = (ann.ny * pageItem.baseHeight - padYPt) / pageItem.baseHeight;
+      const rightNx =
+        (ann.nx * pageItem.baseWidth + maxLineWidthPt + padXPt) / pageItem.baseWidth;
+      const bottomNy =
+        (ann.ny * pageItem.baseHeight + lines.length * lineHeight + padYPt) /
+        pageItem.baseHeight;
+
+      const p1 = canonicalToPdfRaw(leftNx, topNy, intrinsicRot, box);
+      const p2 = canonicalToPdfRaw(rightNx, bottomNy, intrinsicRot, box);
+      pdfPage.drawRectangle({
+        x: Math.min(p1.x, p2.x),
+        y: Math.min(p1.y, p2.y),
+        width: Math.abs(p2.x - p1.x),
+        height: Math.abs(p2.y - p1.y),
+        color: hexToRgb(ann.backgroundColor),
+      });
+    }
+
     lines.forEach((line, lineIdx) => {
       if (!line) return;
       const canonicalYpt = ann.ny * pageItem.baseHeight + ascentOffset + lineIdx * lineHeight;
@@ -197,6 +263,7 @@ export async function exportPdfLossless(
     const [copiedPage] = await outDoc.copyPages(srcDoc, [pageItem.sourcePageIndex]);
     outDoc.addPage(copiedPage);
 
+    drawMasksOnPdfPage(copiedPage, pageItem, pageItem.masks);
     drawVectorStrokesOnPdfPage(outDoc, copiedPage, pageItem, pageItem.strokes);
     if (jpFont && pageItem.texts.length > 0) {
       drawTextAnnotationsOnPdfPage(copiedPage, pageItem, pageItem.texts, jpFont);
@@ -282,6 +349,11 @@ export async function exportPdfCompressed(
       canvasContext: ctx,
       viewport,
     }).promise;
+
+    // 0. Whiteout masks (above original PDF, below highlighters/pen/text)
+    for (const mask of pageItem.masks) {
+      drawMaskAnnotationOnCanvas(ctx, mask, canvas.width, canvas.height, pageItem.rotation);
+    }
 
     // 1. Highlighters with multiply compositing on separate canvas
     const highlighters = pageItem.strokes.filter((s) => s.tool === 'highlighter');
